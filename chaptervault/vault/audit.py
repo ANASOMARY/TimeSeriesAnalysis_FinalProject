@@ -30,6 +30,8 @@ LABELS = {
     "page_read": "Page read",
     "view_denied": "Access denied",
     "throttled": "Page requests throttled",
+    "page_failed": "Page could not be drawn by the server",
+    "display_failed": "Page did not display in the reviewer's browser",
     "print_attempt": "Print attempt blocked",
     "capture_key": "Screen-capture key pressed",
     "copy_attempt": "Copy attempt blocked",
@@ -59,7 +61,7 @@ LABELS = {
 ALERTS = {
     "login_failed", "login_locked", "login_blocked_device", "view_denied",
     "throttled", "print_attempt", "capture_key", "copy_attempt", "email_failed",
-    "automation", "automation_blocked",
+    "automation", "automation_blocked", "page_failed", "display_failed",
 }
 
 

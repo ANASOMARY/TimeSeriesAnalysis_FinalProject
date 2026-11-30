@@ -10,6 +10,15 @@ from waitress import serve
 from vault import create_app
 
 
+def server_options(cfg) -> dict:
+    """How waitress is run. Behind a reverse proxy it has to leave the proxy's headers alone: left
+    to itself it removes them, and the app then takes the proxy's address for every visitor's and
+    every connection for plain HTTP. The app reads them only when told it is behind a proxy."""
+    return {"threads": 8, "ident": None,
+            "max_request_body_size": cfg.max_upload_mb * 1024 * 1024 + 1024 * 1024,
+            "clear_untrusted_proxy_headers": not cfg.behind_proxy}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the ChapterVault server")
     parser.add_argument("--host", default=os.environ.get("CHAPTERVAULT_HOST", "127.0.0.1"),
@@ -27,8 +36,7 @@ def main() -> None:
     if app.config["SETUP_TOKEN"]:
         print("\n  No author account exists yet. Open this one-time link to create it:")
         print(f"    {base}/setup?token={app.config['SETUP_TOKEN']}\n")
-    serve(app, host=args.host, port=args.port, threads=8, ident=None,
-          max_request_body_size=cfg.max_upload_mb * 1024 * 1024 + 1024 * 1024)
+    serve(app, host=args.host, port=args.port, **server_options(cfg))
 
 
 if __name__ == "__main__":

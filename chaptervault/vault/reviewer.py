@@ -20,24 +20,26 @@ bp = Blueprint("reviewer", __name__)
 VIEW_IDLE = timedelta(minutes=45)
 VIEW_LIFETIME = timedelta(hours=8)
 PAGES_PER_MINUTE = 90
-CLIENT_EVENTS = {"print_attempt", "capture_key", "copy_attempt", "automation"}
+CLIENT_EVENTS = {"print_attempt", "capture_key", "copy_attempt", "automation", "display_failed"}
 BRIEF_ABSENCE = 15   # seconds: leaving the reader for less than this is counted separately
 MAX_COMMENT = 5000
 
 _page_lock = threading.Lock()
 
 
-def _throttled(session_id: int) -> bool:
-    """Cap how fast one session can pull pages, to blunt automated harvesting."""
+def _throttled(session_id: int, view_id: int, page: int) -> int | None:
+    """Cap how fast one session can pull pages, to blunt automated harvesting. Returns None when
+    the request may go ahead; otherwise the number of different pages the last minute's requests
+    were for, which tells a sweep through a chapter from the same few pages asked for repeatedly."""
     now = time.monotonic()
     with _page_lock:
         bucket = current_app.config.setdefault("PAGE_HITS", defaultdict(deque))[session_id]
-        while bucket and now - bucket[0] > 60:
+        while bucket and now - bucket[0][0] > 60:
             bucket.popleft()
         if len(bucket) >= PAGES_PER_MINUTE:
-            return True
-        bucket.append(now)
-        return False
+            return len({which for _, which in bucket})
+        bucket.append((now, (view_id, page)))
+        return None
 
 
 def _needs_terms() -> bool:
@@ -273,20 +275,24 @@ def page(view_id: int, number: int):
         return _deny(view, doc, code, message, number)
     if not 1 <= number <= doc["page_count"]:
         abort(404)
-    if _throttled(g.session["id"]):
+    spread = _throttled(g.session["id"], view_id, number)
+    if spread is not None:
         recent = db.scalar("SELECT 1 FROM events WHERE kind = 'throttled' AND view_id = ? AND ts > ?",
                            view_id, db.iso(db.utcnow() - timedelta(minutes=5)))
         if not recent:
             audit.log("throttled", document=doc, view_id=view_id, page=number,
-                      detail=f"more than {PAGES_PER_MINUTE} pages per minute")
+                      detail=f"more than {PAGES_PER_MINUTE} page requests in a minute, "
+                             f"for {spread} different page{'' if spread == 1 else 's'}")
         return jsonify(error="throttled", message="Slow down a little."), 429
 
     cfg = current_app.config["VAULT"]
     try:
         jpeg = documents.render_page(cfg, current_app.config["BLOB_KEY"], doc, number - 1,
                                      request.args.get("w", default=1200, type=int), _watermark(view))
-    except (OSError, ValueError):
+    except Exception:   # whatever went wrong, the reader gets one plain answer and the author a record
         current_app.logger.exception("Could not render page %s of document %s", number, doc["id"])
+        if not db.scalar("SELECT 1 FROM events WHERE kind = 'page_failed' AND view_id = ? AND page = ?", view_id, number):
+            audit.log("page_failed", document=doc, view_id=view_id, page=number)
         return jsonify(error="render_failed", message="This page could not be displayed."), 500
 
     now = db.now_iso()

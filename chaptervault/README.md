@@ -151,6 +151,23 @@ The default confidentiality terms tell reviewers that this activity is recorded 
 must not be given to automated tools or AI assistants. A vault that never edited its terms picks up
 the new wording by itself; if you wrote your own, add those two points under **Settings**.
 
+### Alerts about pages
+
+Three alerts in **Activity** concern pages themselves, and they mean different things:
+
+- **Page requests throttled**: one sign-in asked for more than 90 page images in a minute and was
+  made to wait. The detail says how many *different* pages were asked for. Many different pages is
+  a fast sweep through a chapter; a handful is the same pages being asked for again and again,
+  which is zooming or a page that would not load, not harvesting.
+- **Page could not be drawn by the server**: the server failed to turn a page of your file into an
+  image. The reviewer sees "could not be displayed" on that page. Re-export the chapter and
+  replace the file.
+- **Page did not display in the reviewer's browser**: the reader gave up after several tries and
+  says why (the server's answer, a lost connection, or a browser too old to show the page).
+
+The address shown beside each event is the visitor's own. Behind a reverse proxy this depends on
+`CHAPTERVAULT_BEHIND_PROXY=1`, which the AWS deployment and `docker-compose.yml` set.
+
 ### Note categories
 
 **Categories** holds the kinds of note reviewers can choose from. A vault starts with six comment

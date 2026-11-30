@@ -1818,3 +1818,84 @@ def test_existing_grants_gain_the_window_counters(tmp_path):
     conn.close()
     with create_app(tmp_path / "data").app_context():
         assert {"away_count", "away_brief"} <= {r["name"] for r in db.all("PRAGMA table_info(grants)")}
+
+
+# ------------------------------------------------------ behind a proxy, throttling, failed pages
+
+@pytest.mark.parametrize("behind_proxy", [True, False])
+def test_the_real_server_sees_the_visitor_behind_a_proxy_and_ignores_forged_headers_otherwise(tmp_path, monkeypatch, behind_proxy):
+    """Through waitress itself, as deployed: the visitor's address and HTTPS reach the app when it
+    is told it sits behind a proxy, and the same headers are ignored when it is not."""
+    import threading
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    from waitress.server import create_server
+    import run
+
+    if behind_proxy:
+        monkeypatch.setenv("CHAPTERVAULT_BEHIND_PROXY", "1")
+    else:
+        monkeypatch.delenv("CHAPTERVAULT_BEHIND_PROXY", raising=False)
+    app = create_app(tmp_path / "data")
+    server = create_server(app, host="127.0.0.1", port=0, **run.server_options(app.config["VAULT"]))
+    threading.Thread(target=server.run, daemon=True).start()
+    forwarded = {"X-Forwarded-For": "203.0.113.9", "X-Forwarded-Proto": "https", "User-Agent": REAL_BROWSER}
+    url = f"http://127.0.0.1:{server.effective_port}/login"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=forwarded), timeout=10) as page:
+            cookies = page.headers.get_all("Set-Cookie")
+            secured = page.headers.get("Strict-Transport-Security")
+            token = re.search(r'name="_csrf" value="([^"]+)"', page.read().decode()).group(1)
+        attempt = urllib.request.Request(
+            url, data=urllib.parse.urlencode({"_csrf": token, "email": "nobody@example.com", "password": "wrong"}).encode(),
+            headers={**forwarded, "Cookie": "; ".join(c.split(";", 1)[0] for c in cookies)})
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(attempt, timeout=10)
+        assert refused.value.code == 401
+    finally:
+        server.close()
+        server.task_dispatcher.shutdown()
+    recorded = query(app, "SELECT ip FROM events WHERE kind = 'login_failed'")[0]["ip"]
+    if behind_proxy:
+        assert recorded == "203.0.113.9" and secured and all("Secure" in c for c in cookies)
+    else:
+        assert recorded == "127.0.0.1" and not secured and not any("Secure" in c for c in cookies)
+
+
+def test_throttling_says_how_many_different_pages_were_asked_for(app, author, monkeypatch):
+    from vault import reviewer as reader
+    monkeypatch.setattr(reader, "PAGES_PER_MINUTE", 6)
+    upload(author)
+    rae = add_reviewer(app, author, "Rae Reader", "rae@example.com", documents_=["1"])
+    view_url = open_chapter(rae)
+    for turn in range(6):                                              # the same two pages, over and over
+        assert rae.get(f"{view_url}/page/{1 + turn % 2}").mimetype == "image/jpeg"
+    refused = rae.get(f"{view_url}/page/2")
+    assert refused.status_code == 429 and refused.get_json()["error"] == "throttled"
+    assert rae.get(f"{view_url}/page/3").status_code == 429
+    events = query(app, "SELECT detail, page, subject FROM events WHERE kind = 'throttled'")
+    assert events == [{"detail": "more than 6 page requests in a minute, for 2 different pages", "page": 2,
+                       "subject": "chapter one"}]                       # one record for the burst, not one per request
+    assert "Page requests throttled" in author.get("/admin/activity").get_data(as_text=True)
+
+
+def test_a_page_that_cannot_be_drawn_is_recorded_for_the_author(app, author, monkeypatch):
+    upload(author)
+    rae = add_reviewer(app, author, "Rae Reader", "rae@example.com", documents_=["1"])
+    view_url = open_chapter(rae)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("cannot draw this page")
+    monkeypatch.setattr(documents, "render_page", broken)
+    for _ in range(3):
+        failed = rae.get(f"{view_url}/page/2")
+        assert failed.status_code == 500 and failed.get_json() == {"error": "render_failed", "message": "This page could not be displayed."}
+    assert query(app, "SELECT page, actor FROM events WHERE kind = 'page_failed'") == [
+        {"page": 2, "actor": "Rae Reader <rae@example.com>"}]             # once per page, however often it is retried
+    assert not query(app, "SELECT 1 FROM events WHERE kind = 'page_view' AND page = 2")
+    # after a few tries the reader also says, in its own words, why the page did not appear
+    assert rae.json(f"{view_url}/event", {"kind": "display_failed", "detail": "the server answered 500", "page": 2}).status_code == 200
+    assert query(app, "SELECT page, detail FROM events WHERE kind = 'display_failed'") == [{"page": 2, "detail": "the server answered 500"}]
+    activity = author.get("/admin/activity").get_data(as_text=True)
+    assert "Page could not be drawn by the server" in activity and "Page did not display in the reviewer&#39;s browser" in activity

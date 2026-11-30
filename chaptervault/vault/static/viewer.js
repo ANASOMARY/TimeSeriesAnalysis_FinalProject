@@ -86,14 +86,19 @@
     if (ended) return;
     for (var i = 0; i < leaves.length && active < MAX_ACTIVE; i++) {
       var leaf = leaves[i];
-      if (leaf.near && !leaf.loading && leaf.have < wantedWidth(leaf)) {
+      if (leaf.near && !leaf.loading && leaf.have < wantedWidth(leaf) && !(leaf.retryAt > Date.now())) {
         load(leaf);
       }
     }
   }
 
+  // A page that fails to arrive is asked for again after a pause that doubles each time (2, 4, 8,
+  // 16, then every 30 seconds), never straight away: an immediate retry of a page that keeps
+  // failing would send requests as fast as the connection allows.
   function load(leaf) {
     var want = wantedWidth(leaf);
+    var failed = false;
+    var why = '';
     leaf.loading = true;
     active++;
     fetch(cfg.pageUrl + leaf.n + '?w=' + want, { credentials: 'same-origin', cache: 'no-store' })
@@ -102,6 +107,8 @@
           return new Promise(function (resolve) { setTimeout(resolve, 5000); });
         }
         if (!response.ok) {
+          failed = true;
+          why = 'the server answered ' + response.status;
           return response.json().catch(function () { return {}; }).then(function (info) {
             if (GONE.indexOf(response.status) !== -1) {
               endAccess(info.message || 'Your access to this chapter has ended.');
@@ -120,10 +127,27 @@
           bitmap.close();
         });
       })
-      .catch(function () { /* offline or interrupted: retried on the next scroll or heartbeat */ })
+      .catch(function (error) {                // offline, interrupted, or an image that would not decode
+        failed = true;
+        why = String((error && (error.message || error.name)) || 'no connection');
+      })
       .then(function () {
         leaf.loading = false;
         active--;
+        if (failed && !ended) {
+          leaf.fails = (leaf.fails || 0) + 1;
+          var pause = Math.min(30000, 1000 * Math.pow(2, leaf.fails));
+          leaf.retryAt = Date.now() + pause;
+          if (leaf.fails > 1) leaf.el.classList.add('failed');
+          // Told to the author once per page, with the reason, so a reviewer who cannot see a
+          // page is not mistaken for one who is pulling pages too fast.
+          if (leaf.fails === 3) report('display_failed', why, leaf.n);
+          setTimeout(pump, pause + 50);
+        } else {
+          leaf.fails = 0;
+          leaf.retryAt = 0;
+          leaf.el.classList.remove('failed');
+        }
         pump();
       });
   }
@@ -184,8 +208,8 @@
     });
   }
 
-  function report(kind, detail) {
-    post(cfg.eventUrl, { kind: kind, detail: detail || '', page: current }).catch(function () {});
+  function report(kind, detail, page) {
+    post(cfg.eventUrl, { kind: kind, detail: detail || '', page: page || current }).catch(function () {});
   }
 
   function say(message) {
