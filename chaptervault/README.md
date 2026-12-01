@@ -20,7 +20,7 @@ again whenever you like. Reviewers read in their browser; the file itself never 
 | **Instant revocation** | Revoke one grant, suspend a chapter or suspend a reviewer. An open reader closes within about 20 seconds. |
 | **Device locking** | An account works on a limited number of devices (2 by default) and only one session at a time, so a login cannot be passed around. |
 | **Printing and copying blocked** | Printing produces a blank page; text selection, right-click, save and copy are disabled; the page is hidden when the window loses focus. |
-| **Audit trail** | Sign-ins, every chapter opened, every page viewed, reading time, and each blocked print or copy attempt. Exportable as a spreadsheet. |
+| **Audit trail** | Sign-ins, every chapter opened, every page viewed, reading time, and each blocked print or copy attempt, each with the visitor's IP address and country. A sign-in from a country a reviewer has not used before is flagged. Exportable as a spreadsheet. |
 | **Automated tools refused** | A script, a headless or program-driven browser, or an AI agent that announces itself cannot sign in as a reviewer or open a chapter, and each attempt is an alert in the activity log. |
 | **Reading signals** | For each reviewer and chapter: how often they left the reader window (and how often only briefly), Print Screen presses, print and copy attempts, and their reading pace. Shown as counts, not accusations. |
 | **Reviewer feedback** | Reviewers click a paragraph, or drag a box around any passage, and pin a note to it (or note a whole page), and can edit or delete their own notes. You see each note with the passage quoted beside it, can jump to it on the page, and can export everything. |
@@ -168,6 +168,29 @@ Three alerts in **Activity** concern pages themselves, and they mean different t
 The address shown beside each event is the visitor's own. Behind a reverse proxy this depends on
 `CHAPTERVAULT_BEHIND_PROXY=1`, which the AWS deployment and `docker-compose.yml` set.
 
+### Countries
+
+Each IP address in the activity log, on a reviewer's device list and in the spreadsheet export is
+shown with its country.
+
+- The lookup happens **on your server**. About once a month the server downloads a public table of
+  address ranges and answers from its own copy; no reviewer's address is sent to anyone. Until the
+  first download finishes (a few seconds after start-up) addresses are shown without a country.
+- A reviewer's page lists the countries they have signed in from, with how often and when last.
+- **Signed in from a new country** is an alert: a reviewer has signed in from a country they have
+  never signed in from before. Their first country on record is not an alert. Travel and VPNs
+  explain most of these; a shared login explains the rest.
+- A country is where an address is registered and normally used. A VPN, a company network or mobile
+  roaming can make it differ from where the person is, so treat it as a clue.
+- Addresses that are not on the public internet are labelled *internal address*.
+- **Settings** shows which month's table is in use, or why none could be downloaded. Set
+  `CHAPTERVAULT_GEO_URL=off` to switch the lookup off; the server then downloads nothing.
+
+The table is DB-IP's free "IP to Country Lite" database, licensed
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+[IP Geolocation by DB-IP](https://db-ip.com). The credit link at the foot of the author's pages
+is part of that licence.
+
 ### Note categories
 
 **Categories** holds the kinds of note reviewers can choose from. A vault starts with six comment
@@ -311,6 +334,7 @@ Or run `python run.py --host 0.0.0.0` behind any reverse proxy that terminates T
 | `CHAPTERVAULT_MASTER_KEY` | 32-byte key (url-safe base64). Keeps the key out of the data folder | generated in `data/master.key` |
 | `CHAPTERVAULT_ADMIN_EMAIL`, `CHAPTERVAULT_ADMIN_PASSWORD`, `CHAPTERVAULT_ADMIN_NAME` | Create the author account at first start instead of using the setup link | unset |
 | `CHAPTERVAULT_MAX_UPLOAD_MB` | Largest accepted upload | `200` |
+| `CHAPTERVAULT_GEO_URL` | Where the monthly table of countries by IP address is downloaded from (`{month}` becomes e.g. `2026-12`). `off` disables the lookup | DB-IP's free country table |
 | `CHAPTERVAULT_SETUP_TOKEN` | Fixes the one-time setup token (32+ characters) so the setup link survives restarts | random per start |
 | `PORT`, `CHAPTERVAULT_HOST` | Listening port and address | `8000`, `127.0.0.1` |
 
@@ -362,7 +386,8 @@ test is skipped if it is not installed.
 The suite drives the real HTTP routes: encryption at rest, grant isolation between reviewers,
 expiry, open limits, revocation of an open reader, device locking, single-session enforcement,
 lockout, CSRF, the author-only console, pinned notes, invitation email, note categories, the
-progress forecast, paragraph coverage, and the refusal of automated tools.
+progress forecast, paragraph coverage, the refusal of automated tools, and the country lookup
+(against a small made-up table; nothing is downloaded while the tests run).
 
 ## Licence note
 

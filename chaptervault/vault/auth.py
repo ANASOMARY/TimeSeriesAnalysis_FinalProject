@@ -12,7 +12,7 @@ from flask import (Blueprint, abort, current_app, g, redirect, render_template, 
                    url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import audit, automation, db, security
+from . import audit, automation, db, geo, security
 
 bp = Blueprint("auth", __name__)
 
@@ -250,7 +250,16 @@ def _complete_login(user):
     )
     db.run("UPDATE users SET last_login_at = ?, failed_logins = 0, locked_until = NULL WHERE id = ?",
            now, user["id"])
+    # A reviewer turning up in a country they have never signed in from is worth the author's
+    # attention: travel and VPNs explain most of it, a shared login explains the rest.
+    here = geo.lookup(audit.client_ip()) if user["role"] == "reviewer" else None
+    before = {row["country"] for row in db.all(
+        "SELECT DISTINCT country FROM events WHERE user_id = ? AND kind = 'login' AND country IS NOT NULL",
+        user["id"])} if here else set()
     audit.log("login", user=user, detail=device_label(request.headers.get("User-Agent", "")))
+    if before and here not in before:
+        audit.log("login_new_country", user=user,
+                  detail=f"{geo.name(here)}; until now {', '.join(sorted(geo.name(code) for code in before))}")
 
     response = redirect(home_for(user))
     response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="Lax",

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from flask import g, has_request_context, request
 
-from . import db
+from . import db, geo
 
 LABELS = {
     "setup": "Author account created",
@@ -11,6 +11,7 @@ LABELS = {
     "login_failed": "Failed sign-in",
     "login_locked": "Sign-in locked after repeated failures",
     "login_blocked_device": "Sign-in blocked: device limit reached",
+    "login_new_country": "Signed in from a new country",
     "logout": "Signed out",
     "invite_created": "Invite link created",
     "invite_emailed": "Invitation emailed",
@@ -59,7 +60,7 @@ LABELS = {
 
 # Events that deserve the author's attention in the activity feed.
 ALERTS = {
-    "login_failed", "login_locked", "login_blocked_device", "view_denied",
+    "login_failed", "login_locked", "login_blocked_device", "login_new_country", "view_denied",
     "throttled", "print_attempt", "capture_key", "copy_attempt", "email_failed",
     "automation", "automation_blocked", "page_failed", "display_failed",
 }
@@ -76,8 +77,8 @@ def log(kind: str, *, user=None, document=None, view_id=None, page=None, detail:
     if actor is None:
         actor = f"{user['name']} <{user['email']}>" if user is not None else ""
     db.run(
-        "INSERT INTO events (ts, kind, user_id, document_id, view_id, page, actor, subject, detail, ip, user_agent) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO events (ts, kind, user_id, document_id, view_id, page, actor, subject, detail, ip, user_agent, country) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         db.now_iso(),
         kind,
         user["id"] if user is not None else None,
@@ -89,4 +90,5 @@ def log(kind: str, *, user=None, document=None, view_id=None, page=None, detail:
         detail[:500],
         client_ip(),
         (request.headers.get("User-Agent", "")[:300] if has_request_context() else ""),
+        geo.lookup(client_ip()) if has_request_context() else None,
     )

@@ -8,10 +8,10 @@ from flask import Flask, g, render_template, request
 from werkzeug.exceptions import Forbidden, HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import audit, auth, db, security
+from . import audit, auth, db, geo, security
 from .config import Config
 
-__version__ = "1.10.1"
+__version__ = "1.11.0"
 
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; "
@@ -174,3 +174,5 @@ def _register_filters(app: Flask) -> None:
         return kind in audit.ALERTS
 
     app.jinja_env.globals["app_version"] = __version__
+    app.jinja_env.globals["geo_credit"] = geo.CREDIT
+    app.jinja_env.filters["place"] = geo.place

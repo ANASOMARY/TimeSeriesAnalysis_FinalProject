@@ -75,6 +75,19 @@
   </section>
   <button class="btn primary big">Save settings</button>
 </form>
+<section class="card" id="geo">
+  <h2>Countries in the activity log</h2>
+  {% if not geo.enabled %}
+  <p class="muted">Switched off for this server. IP addresses are shown without a country.</p>
+  {% elif geo.month %}
+  <p class="muted">The country beside each IP address is worked out on this server, from a table of
+    {{ '{:,}'.format(geo.ranges) }} address ranges for {{ geo.month }}. No address is sent anywhere. The server checks for a newer table twice a day and downloads it about once a month.</p>
+  {% else %}
+  <p class="muted">The table of countries has not been downloaded yet{% if geo.error %}: {{ geo.error }}{% endif %}. The server tries again every twelve hours; until then addresses are shown without a country.</p>
+  {% endif %}
+  {% if geo.enabled and geo.month and geo.error %}<p class="fine">The last check for a newer table failed: {{ geo.error }}. The {{ geo.month }} table stays in use.</p>{% endif %}
+  <p class="fine">A country is where an address is registered and normally used. A VPN, a company network or travel can make it differ from where the person is. <a href="{{ geo_credit[1] }}" rel="noopener noreferrer" target="_blank">{{ geo_credit[0] }}</a>.</p>
+</section>
 <form method="post" action="{{ url_for('admin.settings_test_email') }}" class="after-form">
   {{ csrf() }}
   <button class="btn"{% if not mail_ready %} disabled{% endif %}>Send a test email to {{ me.email }}</button>

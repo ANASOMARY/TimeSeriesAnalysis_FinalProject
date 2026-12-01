@@ -1899,3 +1899,189 @@ def test_a_page_that_cannot_be_drawn_is_recorded_for_the_author(app, author, mon
     assert query(app, "SELECT page, detail FROM events WHERE kind = 'display_failed'") == [{"page": 2, "detail": "the server answered 500"}]
     activity = author.get("/admin/activity").get_data(as_text=True)
     assert "Page could not be drawn by the server" in activity and "Page did not display in the reviewer&#39;s browser" in activity
+
+
+# ------------------------------------------------------------------ countries by IP address
+
+EGYPT, QATAR, GERMANY6 = "197.160.84.35", "212.70.99.6", "2a00:1450:4001:81b::200e"
+TABLE = """0.0.0.0,0.255.255.255,ZZ
+1.0.0.0,1.0.0.255,AU
+1.0.1.0,1.0.3.255,CN
+197.160.0.0,197.167.255.255,EG
+212.70.96.0,212.70.127.255,QA
+224.0.0.0,255.255.255.255,ZZ
+::,1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,ZZ
+2a00:1450:4000::,2a00:1450:4fff:ffff:ffff:ffff:ffff:ffff,DE
+"""
+
+
+def country_table(folder, text=TABLE, name="table.csv.gz"):
+    import gzip
+    path = Path(folder) / name
+    path.write_bytes(gzip.compress(text.encode()))
+    return path
+
+
+def load_countries(app, tmp_path, text=TABLE):
+    from vault import geo
+    return geo.build(country_table(tmp_path, text), geo.table_path(app.config["VAULT"]), "2026-12", min_ranges=1)
+
+
+def test_countries_are_looked_up_in_a_table_kept_on_the_server(tmp_path):
+    from vault import geo
+    app = create_app(tmp_path / "data")
+    cfg = app.config["VAULT"]
+    assert geo.lookup(EGYPT, cfg) is None and geo.status(cfg)["month"] == ""          # no table yet: no country, no error
+    assert load_countries(app, tmp_path) == 8
+    found = {ip: geo.lookup(ip, cfg) for ip in (
+        EGYPT, QATAR, GERMANY6, "1.0.0.0", "1.0.0.255", "1.0.1.0", "197.167.255.255", "197.168.0.0",
+        "::ffff:" + EGYPT, "0.1.2.3", "224.0.0.9", "172.18.0.3", "127.0.0.1", "10.0.0.8", "::1", "9.9.9.9", "nonsense", "")}
+    assert found == {EGYPT: "EG", QATAR: "QA", GERMANY6: "DE", "1.0.0.0": "AU", "1.0.0.255": "AU", "1.0.1.0": "CN",
+                     "197.167.255.255": "EG", "197.168.0.0": None, "::ffff:" + EGYPT: "EG", "0.1.2.3": None,
+                     "224.0.0.9": None, "172.18.0.3": None, "127.0.0.1": None, "10.0.0.8": None, "::1": None,
+                     "9.9.9.9": None, "nonsense": None, "": None}
+    with app.app_context():
+        assert (geo.place(EGYPT), geo.place("172.18.0.3"), geo.place("9.9.9.9"), geo.place("")) == ("Egypt", "internal address", "", "")
+        assert geo.place("9.9.9.9", "QA") == "Qatar" and geo.name("XX") == "XX" and geo.name(None) == ""
+    assert geo.status(cfg) == {"enabled": True, "month": "2026-12", "ranges": 8, "built": geo.status(cfg)["built"], "error": ""}
+
+    # a table that is cut short, or is not a table at all, never replaces a good one
+    with pytest.raises(ValueError):
+        geo.build(country_table(tmp_path, "1.0.0.0,1.0.0.255,AU\n"), geo.table_path(cfg), "2027-01", min_ranges=5)
+    with pytest.raises((OSError, EOFError)):
+        broken = tmp_path / "broken.csv.gz"
+        broken.write_bytes(b"this is not gzip")
+        geo.build(broken, geo.table_path(cfg), "2027-01", min_ranges=1)
+    assert geo.lookup(EGYPT, cfg) == "EG" and geo.status(cfg)["month"] == "2026-12"
+    # rows that make no sense are skipped, the rest are used
+    messy = "x,y,EG\n1.0.0.0,1.0.0.255\n5.0.0.9,5.0.0.1,FR\n1.0.0.0,::1,FR\n6.0.0.0,6.0.0.255,FRA\n7.0.0.0,7.0.0.255,fr\n"
+    assert geo.build(country_table(tmp_path, messy), geo.table_path(cfg), "2027-01", min_ranges=1) == 1
+    assert geo.lookup("7.0.0.7", cfg) == "FR" and geo.lookup(EGYPT, cfg) is None       # the new table took over at once
+
+
+def test_the_table_is_fetched_once_a_month_and_a_failed_fetch_changes_nothing(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from vault import geo
+    source = tmp_path / "source"
+    source.mkdir()
+    monkeypatch.setenv("CHAPTERVAULT_GEO_URL", f"file://{source}/countries-{{month}}.csv.gz")
+    app = create_app(tmp_path / "data")
+    cfg = app.config["VAULT"]
+    december = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+
+    assert geo.refresh(cfg, december, min_ranges=1) is None                    # nothing published anywhere
+    assert "could not be loaded" in geo.status(cfg)["error"] and geo.lookup(EGYPT, cfg) is None
+    country_table(source, TABLE, "countries-2026-11.csv.gz")                    # December's is late: November's is used
+    assert geo.refresh(cfg, december, min_ranges=1) == "2026-11"
+    assert geo.lookup(EGYPT, cfg) == "EG" and geo.status(cfg)["error"] == ""
+    assert geo.refresh(cfg, december, min_ranges=1) is None                     # still nothing newer
+    assert geo.status(cfg)["month"] == "2026-11"
+    country_table(source, TABLE.replace("EG", "SD"), "countries-2026-12.csv.gz")
+    assert geo.refresh(cfg, december, min_ranges=1) == "2026-12" and geo.lookup(EGYPT, cfg) == "SD"
+    (source / "countries-2026-12.csv.gz").unlink()                              # up to date: the source is not even asked
+    assert geo.refresh(cfg, december, min_ranges=1) is None and geo.status(cfg)["error"] == ""
+    january = datetime(2027, 1, 3, 9, 0, tzinfo=timezone.utc)                   # next month's fetch fails: December's stays
+    assert geo.refresh(cfg, january, min_ranges=1) is None
+    assert geo.lookup(EGYPT, cfg) == "SD" and geo.status(cfg)["month"] == "2026-12" and "2027-01" in geo.status(cfg)["error"]
+
+    monkeypatch.setenv("CHAPTERVAULT_GEO_URL", "off")
+    quiet = create_app(tmp_path / "quiet")
+    assert quiet.config["VAULT"].geo_url == "" and geo.refresh(quiet.config["VAULT"], december) is None
+    assert geo.keep_fresh(quiet) is None and geo.status(quiet.config["VAULT"])["enabled"] is False
+
+
+def test_the_log_shows_the_country_and_a_new_country_is_an_alert(app, author, tmp_path):
+    upload(author)
+    rae = add_reviewer(app, author, "Rae Reader", "rae@example.com", documents_=["1"])   # signs in from this machine
+    load_countries(app, tmp_path)
+
+    def sign_in(address, browser=None):
+        browser = browser or rae
+        browser.client.environ_base["REMOTE_ADDR"] = address
+        return browser.login("rae@example.com", "reviewer password 1")
+
+    rae.logout()
+    assert sign_in(EGYPT).status_code == 302          # the first country on record is not news
+    rae.logout()
+    assert sign_in(EGYPT).status_code == 302
+    assert not query(app, "SELECT 1 FROM events WHERE kind = 'login_new_country'")
+    rae.logout()
+    assert sign_in(QATAR).status_code == 302
+    alert = query(app, "SELECT detail, country, actor FROM events WHERE kind = 'login_new_country'")
+    assert alert == [{"detail": "Qatar; until now Egypt", "country": "QA", "actor": "Rae Reader <rae@example.com>"}]
+    rae.logout()
+    sign_in(QATAR)
+    rae.logout()
+    sign_in(EGYPT)                                    # both are known now
+    assert len(query(app, "SELECT 1 FROM events WHERE kind = 'login_new_country'")) == 1
+    assert [e["country"] for e in query(app, "SELECT country FROM events WHERE kind = 'login' AND user_id = 2 ORDER BY id")] == [
+        None, "EG", "EG", "QA", "QA", "EG"]
+
+    stranger = Browser(app)                           # a third browser, from a third place, is stopped by the device limit ...
+    with app.app_context():
+        db.run("UPDATE users SET max_devices = 1 WHERE id = 2")
+    assert sign_in(GERMANY6, stranger).status_code == 403
+    blocked = query(app, "SELECT country, ip FROM events WHERE kind = 'login_blocked_device'")
+    assert blocked == [{"country": "DE", "ip": GERMANY6}]                       # ... and the log says where it came from
+
+    activity = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", author.get("/admin/activity").get_data(as_text=True)))
+    assert "Signed in from a new country" in activity and f"{QATAR} Qatar" in activity and f"{EGYPT} Egypt" in activity
+    assert f"{GERMANY6} Germany" in activity and "127.0.0.1 internal address" in activity and "IP Geolocation by DB-IP" in activity
+    rows = list(csv_rows(author.get("/admin/activity?format=csv").get_data(as_text=True)))
+    assert rows[0][6:9] == ["IP address", "Country", "Browser"]
+    assert {(r[6], r[7]) for r in rows[1:]} >= {(EGYPT, "Egypt"), (QATAR, "Qatar"), (GERMANY6, "Germany"), ("127.0.0.1", "")}
+
+    person = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", author.get("/admin/reviewers/2").get_data(as_text=True)))
+    assert "Signed in from: Egypt (3 times, last" in person and "Qatar (2 times, last" in person
+    assert f"{EGYPT} · Egypt" in person                                          # her registered device, with where it was last seen
+    assert "Signed in from a new country" in author.get("/admin/").get_data(as_text=True)
+    # the author's own sign-ins are located too, but never raise the alert
+    author.logout()
+    author.client.environ_base["REMOTE_ADDR"] = QATAR
+    author.login(*AUTHOR)
+    author.logout()
+    author.client.environ_base["REMOTE_ADDR"] = EGYPT
+    author.login(*AUTHOR)
+    assert len(query(app, "SELECT 1 FROM events WHERE kind = 'login_new_country'")) == 1
+    assert query(app, "SELECT country FROM events WHERE kind = 'login' AND user_id = 1 ORDER BY id DESC LIMIT 1")[0]["country"] == "EG"
+
+
+def test_events_from_before_the_table_arrived_are_given_their_country(app, author, tmp_path):
+    from vault import geo
+    visitor = Browser(app)
+    visitor.client.environ_base["REMOTE_ADDR"] = EGYPT
+    visitor.login("nobody@example.com", "wrong")                                  # recorded with no table to look in
+    assert query(app, "SELECT country FROM events WHERE kind = 'login_failed'")[0]["country"] is None
+    shown = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", author.get("/admin/activity").get_data(as_text=True)))
+    assert EGYPT in shown and "Egypt" not in shown
+    load_countries(app, tmp_path)
+    with app.app_context():
+        assert geo.backfill() == 1 and geo.backfill() == 0
+    assert query(app, "SELECT country FROM events WHERE kind = 'login_failed'")[0]["country"] == "EG"
+    assert query(app, "SELECT COUNT(*) AS n FROM events WHERE ip = '127.0.0.1' AND country IS NOT NULL")[0]["n"] == 0
+
+    settings = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", author.get("/admin/settings").get_data(as_text=True)))
+    assert "from a table of 8 address ranges for 2026-12" in settings and "No address is sent anywhere" in settings
+
+
+def test_settings_say_so_when_there_is_no_table_and_old_vaults_gain_the_column(tmp_path, monkeypatch):
+    import sqlite3
+    first = create_app(tmp_path / "data")
+    conn = sqlite3.connect(first.config["VAULT"].db_path)
+    conn.execute("ALTER TABLE events DROP COLUMN country")
+    conn.commit()
+    conn.close()
+    app = create_app(tmp_path / "data")
+    with app.app_context():
+        assert "country" in {r["name"] for r in db.all("PRAGMA table_info(events)")}
+    browser = Browser(app)
+    setup_url = f"/setup?token={app.config['SETUP_TOKEN']}"
+    browser.post("/setup", {"token": app.config["SETUP_TOKEN"], "name": "Ann Author", "email": AUTHOR[0],
+                            "password": AUTHOR[1], "confirm": AUTHOR[1]}, form_page=setup_url)
+    browser.login(*AUTHOR)
+    assert "has not been downloaded yet" in browser.get("/admin/settings").get_data(as_text=True)
+    monkeypatch.setenv("CHAPTERVAULT_GEO_URL", "off")
+    off = create_app(tmp_path / "data")
+    quiet = Browser(off)
+    quiet.login(*AUTHOR)
+    assert "Switched off for this server" in quiet.get("/admin/settings").get_data(as_text=True)

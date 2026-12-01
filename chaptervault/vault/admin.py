@@ -12,7 +12,7 @@ from urllib.parse import quote
 from flask import (Blueprint, Response, abort, current_app, g, redirect, render_template, request,
                    url_for)
 
-from . import access, audit, coverage, db, documents, mailer, security
+from . import access, audit, coverage, db, documents, geo, mailer, security
 from . import progress as reporting
 from .auth import create_invite, end_sessions, flash, invite_link
 from .reviewer import BRIEF_ABSENCE, MAX_WATERMARK_LINES, categories_of, start_view
@@ -502,6 +502,9 @@ def reviewer(user_id: int):
         "admin/reviewer.html", person=person, grants=grants, available=available, link=link, mailto=mailto,
         mail_ready=_mail() is not None,
         devices=db.all("SELECT * FROM devices WHERE user_id = ? ORDER BY last_seen DESC", user_id),
+        origins=[{"name": geo.name(row["country"]), "n": row["n"], "last": row["last"]} for row in db.all(
+            "SELECT country, COUNT(*) AS n, MAX(ts) AS last FROM events WHERE user_id = ? AND kind = 'login' "
+            "AND country IS NOT NULL GROUP BY country ORDER BY n DESC, country", user_id)],
         events=db.all("SELECT * FROM events WHERE user_id = ? AND kind NOT IN ('page_view', 'page_read') ORDER BY id DESC LIMIT 15",
                       user_id),
         defaults=_default_rules())
@@ -857,9 +860,9 @@ def activity():
     if request.args.get("format") == "csv":
         rows = db.all(sql + " ORDER BY id DESC LIMIT 50000", *args)
         return _csv("chaptervault-activity.csv",
-                    ["Time (UTC)", "Event", "Who", "Chapter", "Page", "Detail", "IP address", "Browser"],
+                    ["Time (UTC)", "Event", "Who", "Chapter", "Page", "Detail", "IP address", "Country", "Browser"],
                     [(r["ts"], audit.LABELS.get(r["kind"], r["kind"]), r["actor"], r["subject"], r["page"] or "",
-                      r["detail"], r["ip"], r["user_agent"]) for r in rows])
+                      r["detail"], r["ip"], geo.name(r["country"] or geo.lookup(r["ip"])), r["user_agent"]) for r in rows])
     before = request.args.get("before", type=int)
     if before:
         sql += " AND id < ?"
@@ -939,7 +942,8 @@ def settings():
         return redirect(url_for("admin.settings"))
     return render_template("admin/settings.html", mail_ready=_mail() is not None,
                            security_modes=mailer.SECURITY_MODES, default_subject=mailer.DEFAULT_INVITE_SUBJECT,
-                           default_message=mailer.DEFAULT_INVITE_MESSAGE)
+                           default_message=mailer.DEFAULT_INVITE_MESSAGE,
+                           geo=geo.status(current_app.config["VAULT"]))
 
 
 @bp.post("/settings/test-email")

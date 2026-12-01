@@ -20,6 +20,7 @@
   <main class="main">
     {{ flashes() }}
     {% block content %}{% endblock %}
+    <p class="credit">Countries beside IP addresses: <a href="{{ geo_credit[1] }}" rel="noopener noreferrer" target="_blank">{{ geo_credit[0] }}</a></p>
   </main>
 </div>
 {% endblock %}

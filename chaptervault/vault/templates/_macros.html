@@ -89,7 +89,7 @@
     {% if show_who %}<td>{{ e.actor or '—' }}</td>{% endif %}
     {% if show_subject %}<td>{{ e.subject or '—' }}{% if e.page %} <span class="muted">p. {{ e.page }}</span>{% endif %}</td>{% endif %}
     <td>{% if not show_subject and e.page %}p. {{ e.page }} {% endif %}{{ e.detail }}</td>
-    <td class="num">{{ e.ip or '—' }}</td>
+    <td class="num">{{ e.ip or '—' }}{% set where = e.ip|place(e.country) %}{% if where %}<span class="sub">{{ where }}</span>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>

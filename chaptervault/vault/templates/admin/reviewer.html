@@ -72,9 +72,12 @@
     <h2>Sign-in and devices</h2>
     {% if devices %}
     <table><thead><tr><th>Device</th><th>First used</th><th>Last used</th></tr></thead><tbody>
-      {% for d in devices %}<tr><td>{{ d.label }}<span class="sub">{{ d.ip }}</span></td><td>{{ d.first_seen|day }}</td><td>{{ d.last_seen|ago }}</td></tr>{% endfor %}
+      {% for d in devices %}<tr><td>{{ d.label }}<span class="sub">{{ d.ip }}{% set where = d.ip|place %}{% if where %} · {{ where }}{% endif %}</span></td><td>{{ d.first_seen|day }}</td><td>{{ d.last_seen|ago }}</td></tr>{% endfor %}
     </tbody></table>
     {% else %}<p class="muted">No device registered yet. The first {{ person.max_devices }} they sign in from will be registered.</p>{% endif %}
+    {% if origins %}<p class="fine" id="origins">Signed in from:
+      {% for o in origins %}{{ o.name }} ({{ o.n }} time{{ '' if o.n == 1 else 's' }}, last {{ o.last|day }}){{ ', ' if not loop.last }}{% endfor %}.
+      A country is where the address is registered; a VPN or travel can make it differ from where the person is.</p>{% endif %}
     <div class="actions">
       {% if devices %}
       <form method="post" action="{{ url_for('admin.reviewer_devices_reset', user_id=person.id) }}" class="inline" data-confirm="Clear this reviewer's registered devices and sign them out?">{{ csrf() }}<button class="btn">Reset devices</button></form>

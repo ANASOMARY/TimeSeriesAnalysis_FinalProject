@@ -7,7 +7,7 @@ import os
 
 from waitress import serve
 
-from vault import create_app
+from vault import create_app, geo
 
 
 def server_options(cfg) -> dict:
@@ -36,6 +36,7 @@ def main() -> None:
     if app.config["SETUP_TOKEN"]:
         print("\n  No author account exists yet. Open this one-time link to create it:")
         print(f"    {base}/setup?token={app.config['SETUP_TOKEN']}\n")
+    geo.keep_fresh(app)     # downloads the table of countries by IP address, in the background
     serve(app, host=args.host, port=args.port, **server_options(cfg))
 
 

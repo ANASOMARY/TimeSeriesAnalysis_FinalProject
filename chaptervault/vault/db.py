@@ -81,7 +81,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   last_seen TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   ip TEXT NOT NULL DEFAULT '',
-  user_agent TEXT NOT NULL DEFAULT ''
+  user_agent TEXT NOT NULL DEFAULT '',
+  country TEXT
 );
 CREATE TABLE IF NOT EXISTS views (
   id INTEGER PRIMARY KEY,
@@ -256,6 +257,7 @@ ADDED_COLUMNS = {
     "documents": {"paras_json": "TEXT"},
     "grants": {"reviewed_at": "TEXT", "away_count": "INTEGER NOT NULL DEFAULT 0",
                "away_brief": "INTEGER NOT NULL DEFAULT 0"},
+    "events": {"country": "TEXT"},
     "comments": {"x0": "REAL", "y0": "REAL", "x1": "REAL", "y1": "REAL", "quote": "TEXT NOT NULL DEFAULT ''",
                  "edited_at": "TEXT"},
 }
