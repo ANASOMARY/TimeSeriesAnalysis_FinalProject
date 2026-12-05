@@ -1,0 +1,81 @@
+{% extends "admin/layout.html" %}{% from "_macros.html" import csrf with context %}
+{% set active = 'admin.settings' %}
+{% block title %}Authors{% endblock %}
+{% block content %}
+<div class="head"><div>
+  <div class="crumb"><a href="{{ url_for('admin.settings') }}">Settings</a> /</div>
+  <h1>Authors</h1>
+  <p>An author can do everything you can: upload and delete chapters, add reviewers, read every note, change the settings, and add or remove other authors.</p>
+</div></div>
+
+{% for p in people %}{% if links[p.id] %}
+<section class="card invite">
+  <h2>{{ 'Invitation' if p.status == 'invited' else 'Password reset link' }} for {{ p.name }}</h2>
+  <p class="muted">{% if p.invite_sent_at %}Emailed to {{ p.email }} {{ p.invite_sent_at|ago }}.{% elif mail_ready %}Not emailed yet.{% else %}Send this to {{ p.name }} so they can choose a password.{% endif %}
+    It works once and expires on {{ p.invite_expires_at|day }}. Whoever opens it gets author access, so send it only to {{ p.name }}.</p>
+  <div class="linkbox">
+    <input type="text" id="author-link-{{ p.id }}" value="{{ links[p.id] }}" readonly aria-label="Link for {{ p.name }}">
+    <button type="button" class="btn" data-copy="author-link-{{ p.id }}">Copy link</button>
+    {% if mail_ready %}
+    <form method="post" action="{{ url_for('admin.author_send', user_id=p.id) }}" class="inline">{{ csrf() }}
+      <button class="btn primary">{{ 'Resend by email' if p.invite_sent_at else 'Send by email' }}</button></form>
+    {% endif %}
+  </div>
+</section>
+{% endif %}{% endfor %}
+
+<section class="card">
+  <div class="card-head"><h2>People with author access</h2><span class="muted">{{ people|length }} in total</span></div>
+  {% for p in people %}
+  {% if p.id == me.id %}
+  <div class="grant authrow"><div class="row">
+    <span class="who"><b>{{ p.name }}</b><span>{{ p.email }}</span></span>
+    <span class="cell"><span class="badge ok">Active</span></span>
+    <span class="cell">Last signed in {{ p.last_login_at|ago }}</span>
+    <span class="chev muted">This is you</span>
+  </div></div>
+  {% else %}
+  <details class="grant authrow">
+    <summary>
+      <span class="who"><b>{{ p.name }}</b><span>{{ p.email }}</span></span>
+      <span class="cell">{% if p.status == 'invited' %}<span class="badge info">Invite pending</span>{% else %}<span class="badge ok">Active</span>{% endif %}</span>
+      <span class="cell">{% if p.last_login_at %}Last signed in {{ p.last_login_at|ago }}{% else %}Has not signed in yet{% endif %}</span>
+      <span class="chev">Change ▾</span>
+    </summary>
+    <div class="edit">
+      <form method="post" action="{{ url_for('admin.author_manage', user_id=p.id) }}">
+        {{ csrf() }}
+        <div class="fields">
+          <label>Your password <input type="password" name="password" required autocomplete="current-password"><small>Asked again because these change who controls the site.</small></label>
+        </div>
+        <div class="actions">
+          <button class="btn" name="action" value="link">{{ 'Create a new invitation link' if p.status == 'invited' else 'Create a password reset link' }}</button>
+          <button class="btn danger" name="action" value="remove">Remove {{ p.name }}</button>
+        </div>
+        <p class="fine">Removing an author signs them out at once and deletes their account. Chapters, reviewers and notes are not affected, and what they did stays in the Activity log.</p>
+      </form>
+    </div>
+  </details>
+  {% endif %}
+  {% endfor %}
+</section>
+
+<section class="card" id="add">
+  <h2>Add an author</h2>
+  <p class="muted">Give this only to someone you would trust with the manuscript itself. They choose their own password from a personal link.</p>
+  <form method="post" action="{{ url_for('admin.author_add') }}">
+    {{ csrf() }}
+    <div class="fields">
+      <label>Name <input type="text" name="name" maxlength="120" required autocomplete="off"></label>
+      <label>Email address <input type="email" name="email" maxlength="200" required autocomplete="off"></label>
+      <label>Your password <input type="password" name="password" required autocomplete="current-password"><small>Asked again because this gives someone full control.</small></label>
+    </div>
+    {% if mail_ready %}
+    <label class="check"><input type="checkbox" name="send_email" value="1" checked><span>Email them the invitation now</span></label>
+    {% else %}
+    <p class="fine">Email is not set up, so you will get a link to send yourself.</p>
+    {% endif %}
+    <button class="btn primary">Add author</button>
+  </form>
+</section>
+{% endblock %}

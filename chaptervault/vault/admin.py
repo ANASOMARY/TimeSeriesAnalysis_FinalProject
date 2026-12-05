@@ -14,7 +14,7 @@ from flask import (Blueprint, Response, abort, current_app, g, redirect, render_
 
 from . import access, audit, coverage, db, documents, geo, mailer, security
 from . import progress as reporting
-from .auth import create_invite, end_sessions, flash, invite_link
+from .auth import confirm_password, create_invite, end_sessions, flash, invite_link
 from .reviewer import BRIEF_ABSENCE, MAX_WATERMARK_LINES, categories_of, start_view
 
 bp = Blueprint("admin", __name__)
@@ -137,10 +137,12 @@ def _mail() -> dict | None:
 
 
 def _email_invite(person) -> str | None:
-    """Email a reviewer their personal link. Returns None on success, or the reason it failed.
+    """Email a reviewer or a fellow author their personal link. Returns None on success, or the
+    reason it failed.
 
     The link already shown to the author is reused while it is still valid, so a resent
-    invitation does not silently break the one sent before; a lapsed link is replaced.
+    invitation does not silently break the one sent before; a reviewer's lapsed link is replaced.
+    (An author's is not: a new link for an author is only made on purpose, with a password.)
     """
     link = invite_link(person)
     if link is None:
@@ -149,8 +151,9 @@ def _email_invite(person) -> str | None:
         link = invite_link(person)
         audit.log("invite_created", detail=f"{person['name']} <{person['email']}>")
     who = f"{person['name']} <{person['email']}>"
-    subject, body = mailer.invitation(db.settings(), person, link,
-                                      f"{db.parse_iso(person['invite_expires_at']):%d %B %Y}", g.user["name"])
+    compose = mailer.author_invitation if person["role"] == "admin" else mailer.invitation
+    subject, body = compose(db.settings(), person, link,
+                            f"{db.parse_iso(person['invite_expires_at']):%d %B %Y}", g.user["name"])
     try:
         mailer.send(_mail(), person["name"], person["email"], subject, body)
     except mailer.MailError as exc:
@@ -944,6 +947,100 @@ def settings():
                            security_modes=mailer.SECURITY_MODES, default_subject=mailer.DEFAULT_INVITE_SUBJECT,
                            default_message=mailer.DEFAULT_INVITE_MESSAGE,
                            geo=geo.status(current_app.config["VAULT"]))
+
+
+# ------------------------------------------------------------------ authors
+
+def _author_or_404(user_id: int):
+    return db.one("SELECT * FROM users WHERE id = ? AND role = 'admin'", user_id) or abort(404)
+
+
+def _confirmed() -> bool:
+    """Letting someone in with full control, or shutting them out, asks for the password again:
+    a console left open on someone's desk must not be enough to do either."""
+    if confirm_password(g.user, request.form.get("password", "")):
+        return True
+    flash("Your password was not correct, so nothing was changed.", "bad")
+    return False
+
+
+@bp.get("/settings/authors")
+def authors():
+    people = db.all("SELECT * FROM users WHERE role = 'admin' ORDER BY created_at, id")
+    return render_template("admin/authors.html", people=people, mail_ready=_mail() is not None,
+                           links={person["id"]: invite_link(person) for person in people})
+
+
+@bp.post("/settings/authors/add")
+def author_add():
+    name = " ".join(request.form.get("name", "").split())[:120]
+    email = request.form.get("email", "").strip().lower()[:200]
+    if not name or not mailer.valid_address(email):
+        flash("Enter the new author's name and a valid email address.", "bad")
+    elif db.scalar("SELECT 1 FROM users WHERE email = ?", email):
+        flash(f"There is already an account for {email}. One address cannot be both an author and a reviewer.", "bad")
+    elif _confirmed():
+        user_id = db.run(
+            "INSERT INTO users (role, name, email, status, created_at) VALUES ('admin',?,?,'invited',?)",
+            name, email, db.now_iso()).lastrowid
+        create_invite(user_id)
+        person = _author_or_404(user_id)
+        audit.log("author_added", detail=f"{name} <{email}>")
+        added = f"{name} was added as an author"
+        if _mail() is None:
+            flash(added + ". Send them the link below so they can choose a password.")
+        elif request.form.get("send_email") != "1":
+            flash(added + ". No email was sent: use the button below when you are ready, or copy the link.")
+        else:
+            problem = _email_invite(person)
+            if problem is None:
+                flash(added + f". Their invitation was emailed to {email}.")
+            else:
+                flash(added + ", but the invitation could not be emailed. You can copy the link below instead.", "warn")
+                flash(problem, "bad")
+    return redirect(url_for("admin.authors"))
+
+
+@bp.post("/settings/authors/<int:user_id>/send")
+def author_send(user_id: int):
+    """Email the link that is already waiting for this author. It goes to the address on their
+    account and nowhere else, so it does not ask for a password."""
+    person = _author_or_404(user_id)
+    if _mail() is None:
+        flash("Email is not set up yet. Copy the link and send it yourself.", "bad")
+    elif invite_link(person) is None:
+        flash(f"There is no link waiting for {person['name']}, or it has expired. Create a new one first.", "bad")
+    else:
+        problem = _email_invite(person)
+        if problem is None:
+            flash(f"The link was emailed to {person['email']}.")
+        else:
+            flash(problem, "bad")
+    return redirect(url_for("admin.authors"))
+
+
+@bp.post("/settings/authors/<int:user_id>/manage")
+def author_manage(user_id: int):
+    person = _author_or_404(user_id)
+    who = f"{person['name']} <{person['email']}>"
+    action = request.form.get("action")
+    if person["id"] == g.user["id"]:
+        flash("You cannot change your own author access here. Another author has to do that; "
+              "to change your password, use Account.", "bad")
+    elif action not in ("link", "remove"):
+        abort(400)
+    elif _confirmed():
+        if action == "remove":
+            audit.log("author_removed", detail=who)
+            db.run("DELETE FROM users WHERE id = ?", user_id)      # their sessions go with them
+            flash(f"{person['name']} no longer has author access and has been signed out.", "warn")
+        else:
+            create_invite(user_id)
+            db.run("UPDATE users SET invite_sent_at = NULL WHERE id = ?", user_id)
+            audit.log("author_link_created", detail=who)
+            flash(f"A new link for {person['name']} is ready below. Any earlier link no longer works."
+                  + ("" if person["status"] == "invited" else " Their current password keeps working until they use it."))
+    return redirect(url_for("admin.authors"))
 
 
 @bp.post("/settings/test-email")

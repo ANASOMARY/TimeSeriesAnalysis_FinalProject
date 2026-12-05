@@ -4,7 +4,11 @@
 <main class="gate"><div class="gate-card">
   <span class="brand">{{ logo() }} ChapterVault</span>
   <h1>Welcome, {{ user.name }}</h1>
+  {% if user.role == 'admin' %}
+  <p class="lead">{% if user.status == 'invited' %}You have been given author access to {% if site.book_title %}the review of <em>{{ site.book_title }}</em>{% else %}this review site{% endif %}. Choose a password to open the author's console.{% else %}Choose a new password for your author account.{% endif %}</p>
+  {% else %}
   <p class="lead">{% if site.author_name %}{{ site.author_name }} has{% else %}You have been{% endif %} invited {% if site.author_name %}you {% endif %}to review {% if site.book_title %}chapters of <em>{{ site.book_title }}</em>{% else %}manuscript chapters{% endif %}. Choose a password to open your reading room.</p>
+  {% endif %}
   {% if error %}<div class="flash bad" role="alert">{{ error }}</div>{% endif %}
   <form method="post">
     {{ csrf() }}
@@ -13,6 +17,6 @@
     <label>Repeat password <input type="password" name="confirm" required minlength="10" autocomplete="new-password"></label>
     <button class="btn primary big">Set password</button>
   </form>
-  <p class="gate-note">This link is personal to you and works once. Your account is tied to the {{ user.max_devices }} device{{ '' if user.max_devices == 1 else 's' }} you first sign in from.</p>
+  <p class="gate-note">This link is personal to you and works once.{% if user.role != 'admin' %} Your account is tied to the {{ user.max_devices }} device{{ '' if user.max_devices == 1 else 's' }} you first sign in from.{% endif %}</p>
 </div></main>
 {% endblock %}

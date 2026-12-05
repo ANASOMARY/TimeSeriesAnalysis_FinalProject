@@ -69,6 +69,31 @@ def hash_password(password: str) -> str:
     return generate_password_hash(password)
 
 
+def confirm_password(user, password: str) -> bool:
+    """Check a signed-in person's password again before something that cannot be taken back lightly.
+
+    Wrong answers are counted like failed sign-ins: after too many the account is signed out
+    everywhere and paused, so a console left open cannot be used to guess the password.
+    """
+    if user["password_hash"] and check_password_hash(user["password_hash"], password or ""):
+        if user["failed_logins"]:
+            db.run("UPDATE users SET failed_logins = 0 WHERE id = ?", user["id"])
+        return True
+    fails = user["failed_logins"] + 1
+    if fails >= MAX_FAILED_LOGINS:
+        db.run("UPDATE users SET failed_logins = 0, locked_until = ? WHERE id = ?",
+               db.in_future(minutes=LOCK_MINUTES), user["id"])
+        audit.log("login_locked", user=user, detail="wrong password entered while signed in")
+        end_sessions(user["id"])
+        response = redirect(url_for("auth.login", m="locked"))
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        abort(response)
+    else:
+        db.run("UPDATE users SET failed_logins = ? WHERE id = ?", fails, user["id"])
+        audit.log("password_check_failed", user=user)
+    return False
+
+
 def external_url(path: str) -> str:
     base = current_app.config["VAULT"].base_url or request.url_root.rstrip("/")
     return base + path
@@ -313,6 +338,8 @@ def login():
         return redirect(home_for(g.user))
     notice = {"password_set": "Your password is set. Sign in to continue.",
               "signed_out": "You have been signed out.",
+              "locked": "Too many wrong passwords. You have been signed out, and sign-in for this "
+                        "account is paused for a few minutes.",
               "setup_done": "Your author account is ready. Sign in to start uploading chapters."
               }.get(request.args.get("m", ""))
     if request.method == "GET":
@@ -437,7 +464,7 @@ def invite(token: str):
 def account():
     error = None
     if request.method == "POST":
-        if not check_password_hash(g.user["password_hash"], request.form.get("current", "")):
+        if not confirm_password(g.user, request.form.get("current", "")):
             error = "Your current password is not correct."
         else:
             error = password_problem(request.form.get("password", ""), request.form.get("confirm", ""),

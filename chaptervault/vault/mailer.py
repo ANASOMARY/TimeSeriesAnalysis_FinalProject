@@ -148,3 +148,25 @@ def invitation(settings: dict, person, link: str, expires: str, fallback_author:
     if "{link}" not in template:      # an invitation without its link would be useless
         body += f"\n\n{link}"
     return fill(settings["invite_subject"].strip() or DEFAULT_INVITE_SUBJECT), body
+
+
+def author_invitation(settings: dict, person, link: str, expires: str, sender: str) -> tuple[str, str]:
+    """Subject and text of the message to a fellow author: an invitation for someone who has not
+    signed in yet, a password-reset link for someone who has. The wording is fixed, because the
+    invitation the author writes in Settings is addressed to reviewers."""
+    name, sender = _one_line(person["name"]), _one_line(sender)
+    book = _one_line(settings["book_title"])
+    site = f"the review site for {book}" if book else "the ChapterVault review site"
+    if person["status"] == "invited":
+        return (f"Author access to {site}",
+                f"Hello {name},\n\n"
+                f"{sender} has given you author access to {site}. With it you can upload chapters, "
+                "invite reviewers, follow their progress, read their notes and change the settings.\n\n"
+                f"Use this private link to choose your password and sign in:\n{link}\n\n"
+                f"The link is personal to you, works once, and expires on {expires}. Please do not forward it.\n\n"
+                f"{sender}")
+    return ("Choose a new password for your author account",
+            f"Hello {name},\n\n"
+            f"{sender} has sent you a link to choose a new password for your author account on {site}:\n{link}\n\n"
+            f"The link works once and expires on {expires}. Your current password keeps working until you use it.\n\n"
+            f"{sender}")

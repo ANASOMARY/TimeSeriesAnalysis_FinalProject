@@ -2,7 +2,8 @@
 {% set active = 'admin.settings' %}
 {% block title %}Settings{% endblock %}
 {% block content %}
-<div class="head"><div><h1>Settings</h1><p>Defaults for new access grants, and what reviewers see.</p></div></div>
+<div class="head"><div><h1>Settings</h1><p>Defaults for new access grants, and what reviewers see.</p></div>
+<div class="actions"><a class="btn" href="{{ url_for('admin.authors') }}">Authors</a></div></div>
 <form method="post" action="{{ url_for('admin.settings') }}">
   {{ csrf() }}
   <section class="card">

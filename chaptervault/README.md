@@ -30,6 +30,7 @@ again whenever you like. Reviewers read in their browser; the file itself never 
 | **Note categories** | You define the kinds of note ("Sounds AI-written", "Hard to follow", …), each with a one-line explanation. Reviewers tap any that apply, with or without typed details. Feedback is counted and filterable by category. |
 | **Invitations by email** | Enter a mail account once and each reviewer is emailed their personal invitation as soon as you add them. Resend it, or email a password-reset link, from the reviewer's page. Without a mail account you copy the link and send it yourself. |
 | **Confidentiality terms** | Reviewers must accept your terms before they can open anything (editable, optional). |
+| **More than one author** | Give a co-author or editor the same full control you have. They choose their own password from a personal link, and the activity log records which author did what. |
 
 ## Run it on your computer
 
@@ -237,6 +238,25 @@ for production access.
 The subject and wording of the invitation are yours to edit in the same section. `{name}`, `{link}`,
 `{book}`, `{author}` and `{expires}` are filled in for each reviewer. Resending an invitation reuses
 the link already sent while it is still valid, and issues a fresh one once it has expired.
+
+### More than one author
+
+Under **Settings → Authors** you can give someone else author access: enter their name and email
+address, and your own password. They are emailed a personal link (or you copy it and send it
+yourself) and choose their own password. From then on they can do everything you can, including
+adding and removing authors, so give this only to someone you would trust with the manuscript.
+
+- Your password is asked for again whenever an author is added, removed or given a new link, so a
+  console left open on a desk is not enough to let someone in. Five wrong passwords sign you out
+  and pause the account for fifteen minutes; the same now applies to the password box on the
+  Account page.
+- *Change* beside an author's name creates a new invitation or a password-reset link, or removes
+  them. Removing an author signs them out at once. Chapters, reviewers and notes stay, and so does
+  the record of what they did.
+- You cannot remove yourself, so the site can never be left without an author.
+- Adding or removing an author, and every wrong password, shows under **Activity → Security alerts**.
+- An address is either an author or a reviewer, never both. Authors are not tied to devices and do
+  not accept the confidentiality terms; those are for reviewers.
 
 ## Putting it online for reviewers
 

@@ -19,6 +19,10 @@ LABELS = {
     "email_test": "Test email sent",
     "invite_accepted": "Invite accepted, password set",
     "password_changed": "Password changed",
+    "password_check_failed": "Wrong password entered to confirm a change",
+    "author_added": "Author added",
+    "author_link_created": "Sign-in link created for an author",
+    "author_removed": "Author removed",
     "nda_accepted": "Confidentiality terms accepted",
     "doc_uploaded": "Chapter uploaded",
     "doc_updated": "Chapter details updated",
@@ -63,6 +67,7 @@ ALERTS = {
     "login_failed", "login_locked", "login_blocked_device", "login_new_country", "view_denied",
     "throttled", "print_attempt", "capture_key", "copy_attempt", "email_failed",
     "automation", "automation_blocked", "page_failed", "display_failed",
+    "password_check_failed", "author_added", "author_link_created", "author_removed",
 }
 
 

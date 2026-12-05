@@ -199,6 +199,11 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 99px; }
 .catpill.on { background: var(--cat, var(--ink)); border-color: var(--cat, var(--ink)); color: #fff; }
 .catrow > summary { grid-template-columns: minmax(150px, 220px) minmax(0, 1fr) 80px auto; }
 .catrow .catdesc { color: var(--muted); }
+.authrow > summary, .authrow > .row { grid-template-columns: minmax(180px, 2fr) 130px minmax(150px, 1fr) auto; }
+.authrow > .row { display: grid; gap: 12px; align-items: center; padding: 11px 0; font-size: 14px; }
+.authrow:first-of-type { border-top: 1px solid #eee9df; }
+.card-head + .authrow { border-top: 0; }
+.authrow .chev { white-space: nowrap; }
 /* The list this page borrows styles every span in its first column as a muted sub-line. */
 .catrow .who .cat-label { display: inline-block; color: #fff; font-size: 12px; }
 
@@ -425,7 +430,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
   .side-foot .row { margin: 0; }
   .main { padding: 22px 16px 48px; }
   .grant > summary { grid-template-columns: 1fr auto; }
-  .grant > summary .cell { display: none; }
+  .grant > summary .cell, .authrow > .row .cell { display: none; }
+  .authrow > .row { grid-template-columns: 1fr auto; }
   .grant-head { display: none; }
   .chev { min-width: 0; }
   .page { padding: 22px 16px 48px; }

@@ -461,7 +461,7 @@ def test_every_author_page_renders(app, author):
     add_reviewer(app, author, "Rae Reader", "rae@example.com", documents_=["1"])
     for path in ("/admin/", "/admin/chapters", "/admin/chapters/1", "/admin/reviewers", "/admin/reviewers/2",
                  "/admin/access", "/admin/activity", "/admin/activity?show=alerts&reviewer=2&chapter=1",
-                 "/admin/settings", "/account"):
+                 "/admin/settings", "/admin/settings/authors", "/account"):
         assert author.get(path).status_code == 200, path
     saved = author.post("/admin/settings", {"book_title": "The Lighthouse", "author_name": "Ann Author",
                                             "default_expiry_days": "14", "default_max_views": "",
@@ -2085,3 +2085,176 @@ def test_settings_say_so_when_there_is_no_table_and_old_vaults_gain_the_column(t
     quiet = Browser(off)
     quiet.login(*AUTHOR)
     assert "Switched off for this server" in quiet.get("/admin/settings").get_data(as_text=True)
+
+
+# ------------------------------------------------------- more than one author
+
+KHALED = ("khaled@example.com", "second author pass")
+
+
+def add_author(app, author, name="Khaled Co", email=KHALED[0], password=KHALED[1], **fields):
+    """Add a fellow author through the console, follow their link, and return a signed-in browser."""
+    added = author.post("/admin/settings/authors/add", {"name": name, "email": email, "password": AUTHOR[1], **fields})
+    assert added.status_code == 302 and added.headers["Location"].endswith("/admin/settings/authors")
+    page = author.get("/admin/settings/authors").get_data(as_text=True)
+    link = re.search(r'id="author-link-\d+" value="([^"]+)"', page).group(1)
+    path = "/invite/" + link.rsplit("/invite/", 1)[1]
+    browser = Browser(app)
+    welcome = browser.get(path).get_data(as_text=True)
+    assert "author access" in welcome and "tied to the" not in welcome and "reading room" not in welcome
+    assert browser.post(path, {"password": password, "confirm": password}, form_page=path).status_code == 302
+    assert browser.login(email, password).status_code == 302
+    return browser
+
+
+def test_an_author_can_add_another_author_with_the_same_powers(app, author):
+    upload(author)
+    assert 'href="/admin/settings/authors"' in author.get("/admin/settings").get_data(as_text=True)
+    khaled = add_author(app, author)
+    assert khaled.get("/admin/").status_code == 200
+    upload(khaled, name="chapter-two.pdf")
+    assert [d["title"] for d in query(app, "SELECT title FROM documents ORDER BY id")] == ["chapter one", "chapter two"]
+    assert khaled.get("/admin/settings/authors").status_code == 200       # and may manage authors too
+    assert khaled.get("/read").status_code == 404                         # an author is not a reviewer
+
+    people = query(app, "SELECT name, role, status, max_devices FROM users ORDER BY id")
+    assert [(p["name"], p["role"], p["status"]) for p in people] == [("Ann Author", "admin", "active"),
+                                                                     ("Khaled Co", "admin", "active")]
+    kinds = [e["kind"] for e in query(app, "SELECT kind FROM events ORDER BY id")]
+    assert "author_added" in kinds and "invite_accepted" in kinds
+    added = query(app, "SELECT actor, detail FROM events WHERE kind = 'author_added'")[0]
+    assert added == {"actor": "Ann Author <author@example.com>", "detail": "Khaled Co <khaled@example.com>"}
+    # Highlighted for every author, and kept out of the list of reviewers.
+    assert "Author added" in author.get("/admin/activity?show=alerts").get_data(as_text=True)
+    assert "Khaled Co" not in author.get("/admin/reviewers").get_data(as_text=True)
+    assert author.get("/admin/reviewers/2").status_code == 404
+    listing = author.get("/admin/settings/authors").get_data(as_text=True)
+    assert "Khaled Co" in listing and "This is you" in listing and "author-link-" not in listing   # link used up
+
+
+def test_adding_an_author_asks_for_the_password_again(app, author):
+    for attempt in ({"password": "not the password"}, {}):
+        refused = author.post("/admin/settings/authors/add", {"name": "Khaled Co", "email": KHALED[0], **attempt},
+                              follow_redirects=True).get_data(as_text=True)
+        assert "Your password was not correct, so nothing was changed." in refused
+    assert query(app, "SELECT COUNT(*) AS n FROM users")[0]["n"] == 1
+    assert len(query(app, "SELECT 1 FROM events WHERE kind = 'password_check_failed'")) == 2
+    assert not query(app, "SELECT 1 FROM events WHERE kind = 'author_added'")
+    # A right answer clears the count, so honest slips never add up to a lock.
+    add_author(app, author)
+    assert query(app, "SELECT failed_logins FROM users WHERE id = 1")[0]["failed_logins"] == 0
+
+    bad = author.post("/admin/settings/authors/add", {"name": "", "email": "nobody", "password": AUTHOR[1]},
+                      follow_redirects=True).get_data(as_text=True)
+    assert "Enter the new author&#39;s name and a valid email address." in bad
+    twice = author.post("/admin/settings/authors/add", {"name": "Again", "email": KHALED[0], "password": AUTHOR[1]},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "There is already an account for khaled@example.com" in twice
+    assert query(app, "SELECT COUNT(*) AS n FROM users")[0]["n"] == 2
+
+
+def test_guessing_the_password_from_an_open_console_signs_the_author_out(app, author):
+    for attempt in range(auth.MAX_FAILED_LOGINS - 1):
+        author.post("/admin/settings/authors/add", {"name": "Mallory", "email": "m@example.com", "password": f"guess {attempt}"})
+    assert author.get("/admin/").status_code == 200
+    # The password box on the Account page counts towards the same limit.
+    last = author.post("/account", {"current": "one more guess", "password": "a brand new password",
+                                    "confirm": "a brand new password"})
+    assert last.status_code == 302 and last.headers["Location"].endswith("/login?m=locked")
+    assert "Too many wrong passwords" in author.get("/login?m=locked").get_data(as_text=True)
+    assert author.get("/admin/").status_code == 302                          # signed out
+    assert Browser(app).login(*AUTHOR).status_code == 429                     # and paused, even with the right one
+    assert query(app, "SELECT COUNT(*) AS n FROM users")[0]["n"] == 1
+    locked = query(app, "SELECT detail FROM events WHERE kind = 'login_locked'")
+    assert locked == [{"detail": "wrong password entered while signed in"}]
+
+
+def test_co_author_invitation_is_emailed_with_its_own_wording(app, author, mail):
+    set_up_email(author, book_title="The Lighthouse", invite_message="Dear {name}, please review. {link}")
+    added = author.post("/admin/settings/authors/add", {"name": "Khaled Co", "email": KHALED[0], "password": AUTHOR[1],
+                                                        "send_email": "1"}, follow_redirects=True).get_data(as_text=True)
+    assert "Khaled Co was added as an author. Their invitation was emailed to khaled@example.com." in added
+    assert len(mail.outbox) == 1
+    message = mail.outbox[0]
+    assert message["To"] == "Khaled Co <khaled@example.com>"
+    assert message["Subject"] == "Author access to the review site for The Lighthouse"
+    text = message.get_content()
+    assert "Ann Author has given you author access to the review site for The Lighthouse" in text
+    assert "please review" not in text                                       # not the reviewers' invitation
+    path = "/invite/" + link_in(message).rsplit("/invite/", 1)[1]
+
+    resent = author.post("/admin/settings/authors/2/send", follow_redirects=True).get_data(as_text=True)
+    assert "The link was emailed to khaled@example.com." in resent and "Resend by email" in resent
+    assert len(mail.outbox) == 2 and link_in(mail.outbox[1]) == link_in(message)    # same link, still valid
+
+    khaled = Browser(app)
+    assert khaled.post(path, {"password": KHALED[1], "confirm": KHALED[1]}, form_page=path).status_code == 302
+    assert khaled.login(*KHALED).status_code == 302 and khaled.get("/admin/").status_code == 200
+    assert Browser(app).get(path).status_code == 410                         # works once
+    nothing = author.post("/admin/settings/authors/2/send", follow_redirects=True).get_data(as_text=True)
+    assert "There is no link waiting for Khaled Co" in nothing and len(mail.outbox) == 2
+
+
+def test_an_author_can_be_given_a_new_password_link(app, author, mail):
+    khaled = add_author(app, author)
+    set_up_email(author)
+    refused = author.post("/admin/settings/authors/2/manage", {"action": "link", "password": "wrong"},
+                          follow_redirects=True).get_data(as_text=True)
+    assert "Your password was not correct" in refused and "author-link-2" not in refused
+    made = author.post("/admin/settings/authors/2/manage", {"action": "link", "password": AUTHOR[1]},
+                       follow_redirects=True).get_data(as_text=True)
+    assert "A new link for Khaled Co is ready below." in made and "Password reset link for Khaled Co" in made
+    assert khaled.get("/admin/").status_code == 200                           # nothing changes until it is used
+    author.post("/admin/settings/authors/2/send")
+    message = mail.outbox[-1]
+    assert message["Subject"] == "Choose a new password for your author account"
+    assert "Your current password keeps working until you use it" in message.get_content()
+    path = "/invite/" + link_in(message).rsplit("/invite/", 1)[1]
+    fresh = Browser(app)
+    assert "Choose a new password for your author account" in fresh.get(path).get_data(as_text=True)
+    fresh.post(path, {"password": "a different pass phrase", "confirm": "a different pass phrase"}, form_page=path)
+    assert khaled.get("/admin/").status_code == 302                           # signed out everywhere
+    assert Browser(app).login(*KHALED).status_code == 401
+    assert Browser(app).login(KHALED[0], "a different pass phrase").status_code == 302
+    assert [e["detail"] for e in query(app, "SELECT detail FROM events WHERE kind = 'author_link_created'")] == [
+        "Khaled Co <khaled@example.com>"]
+
+
+def test_an_author_can_remove_another_but_not_themselves(app, author):
+    upload(author)
+    khaled = add_author(app, author)
+    upload(khaled, name="chapter-two.pdf")
+    own = author.post("/admin/settings/authors/1/manage", {"action": "remove", "password": AUTHOR[1]},
+                      follow_redirects=True).get_data(as_text=True)
+    assert "You cannot change your own author access here." in own
+    wrong = author.post("/admin/settings/authors/2/manage", {"action": "remove", "password": "wrong"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "Your password was not correct" in wrong and khaled.get("/admin/").status_code == 200
+    assert author.post("/admin/settings/authors/2/manage", {"action": "burn", "password": AUTHOR[1]}).status_code == 400
+
+    gone = author.post("/admin/settings/authors/2/manage", {"action": "remove", "password": AUTHOR[1]},
+                       follow_redirects=True).get_data(as_text=True)
+    assert "Khaled Co no longer has author access and has been signed out." in gone
+    assert khaled.get("/admin/").status_code == 302 and Browser(app).login(*KHALED).status_code == 401
+    assert [u["email"] for u in query(app, "SELECT email FROM users")] == [AUTHOR[0]]
+    assert len(query(app, "SELECT 1 FROM documents")) == 2                      # their work stays
+    trail = query(app, "SELECT actor FROM events WHERE kind = 'doc_uploaded' ORDER BY id")
+    assert trail[-1]["actor"] == "Khaled Co <khaled@example.com>"              # and so does the record of it
+    assert author.post("/admin/settings/authors/2/manage", {"action": "remove", "password": AUTHOR[1]}).status_code == 404
+
+
+def test_reviewers_cannot_reach_or_become_authors(app, author):
+    upload(author)
+    rae = add_reviewer(app, author, "Rae Reader", "rae@example.com", documents_=["1"])
+    assert rae.get("/admin/settings/authors").status_code == 404
+    assert rae.post("/admin/settings/authors/add", {"name": "Rae", "email": "rae2@example.com",
+                                                    "password": "reviewer password 1"}).status_code == 404
+    assert rae.post("/admin/settings/authors/1/manage", {"action": "remove", "password": "reviewer password 1"}).status_code == 404
+    taken = author.post("/admin/settings/authors/add", {"name": "Rae Reader", "email": "rae@example.com", "password": AUTHOR[1]},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "One address cannot be both an author and a reviewer." in taken
+    # A reviewer's id is not accepted where an author's is expected, so a reviewer cannot be removed
+    # (or handed a link) through the authors' page by mistake.
+    assert author.post("/admin/settings/authors/2/manage", {"action": "link", "password": AUTHOR[1]}).status_code == 404
+    assert author.post("/admin/settings/authors/2/send").status_code == 404
+    assert query(app, "SELECT role FROM users WHERE email = 'rae@example.com'") == [{"role": "reviewer"}]
